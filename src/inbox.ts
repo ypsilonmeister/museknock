@@ -397,6 +397,7 @@ export class Inbox extends DurableObject<MuseBindings> {
       if ('noDestination' in receipt) return 'noDestination'
       if ('limited' in receipt) return 'limited'
       if ('deliveryIdConflict' in receipt) return 'deliveryIdConflict'
+      if ('deliveryIdLimitReached' in receipt) return 'deliveryIdLimitReached'
     }
     return 'accepted'
   }

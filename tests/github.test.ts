@@ -169,6 +169,36 @@ test('GitHub receipts resolve by delivery ID for queued, duplicate and suppresse
   assert.equal(suppressedStatus.state, 'suppressed')
 })
 
+test('GitHub limits delivery IDs per receipt and preserves registered IDs', async (t) => {
+  const worker = await startConfiguredWorker(undefined, { GITHUB_WEBHOOK_SECRET: secret })
+  t.after(() => worker.close())
+  const reader = await connect(new URL('/mcp', worker.url), 'MCP_TOKEN-test')
+  t.after(() => reader.close())
+  const status = (githubDeliveryId: string) =>
+    reader.callTool({ name: 'get_delivery_status', arguments: { githubDeliveryId } })
+
+  const body = JSON.stringify({ repository, action: 'opened', issue })
+  const registered = Array.from({ length: 10 }, () => randomUUID())
+  const first = await post(worker.url, 'issues', body, body, registered[0])
+  assert.equal(first.status, 200)
+  const { id } = await first.json()
+  for (const deliveryId of registered.slice(1)) {
+    const response = await post(worker.url, 'issues', body, body, deliveryId)
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).id, id)
+  }
+
+  const overflow = randomUUID()
+  assert.equal((await post(worker.url, 'issues', body, body, overflow)).status, 422)
+  assert.equal((await status(overflow)).isError, true)
+  for (const deliveryId of registered) {
+    const redelivery = await post(worker.url, 'issues', body, body, deliveryId)
+    assert.equal(redelivery.status, 200)
+    assert.equal((await redelivery.json()).duplicate, true)
+    assert.equal(z.object({ id: z.uuid() }).parse((await status(deliveryId)).structuredContent).id, id)
+  }
+})
+
 test('GitHub requires a configured webhook secret', async (t) => {
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())

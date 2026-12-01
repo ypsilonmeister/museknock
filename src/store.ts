@@ -14,6 +14,7 @@ type Receipt =
   | { invalidBreaker: true }
   | { limited: true }
   | { deliveryIdConflict: true }
+  | { deliveryIdLimitReached: true }
   | { noDestination: true }
 type ReceiptReason = SuppressionReason | 'side_chat_missing' | 'message_retracted' | 'destination_changed'
 type Status = Omit<Delivery, 'text'> & { state: State; createdAt: number; reason?: ReceiptReason }
@@ -25,6 +26,7 @@ type RuleRow = { source: string; paused: number; types: string }
 
 const minute = 60_000
 const ingressPerMinute = 10
+const githubDeliveryIdsPerReceipt = 10
 const deliveriesPerMinute = 3
 const pendingLifetime = 60 * minute
 const deliveryTimeout = 2 * minute
@@ -228,14 +230,20 @@ export class DeliveryQueue {
         }>('SELECT id, state FROM events WHERE source = ? AND key = ?', event.source, event.key)
         .toArray()[0]
       const deliveryId = event.githubDeliveryId
-      if (deliveryId) {
-        const mapped = this.sql.exec<{ id: string }>(
-          'SELECT id FROM github_deliveries WHERE deliveryId = ?', deliveryId,
-        ).toArray()[0]
-        if (mapped && mapped.id !== existing?.id) return { deliveryIdConflict: true }
-      }
+      const mapped = deliveryId
+        ? this.sql.exec<{ id: string }>(
+            'SELECT id FROM github_deliveries WHERE deliveryId = ?', deliveryId,
+          ).toArray()[0]
+        : undefined
+      if (mapped && mapped.id !== existing?.id) return { deliveryIdConflict: true }
       if (existing) {
-        if (deliveryId) this.recordGitHubDelivery(deliveryId, existing.id)
+        if (deliveryId && !mapped) {
+          const { count } = this.sql.exec<{ count: number }>(
+            'SELECT COUNT(*) AS count FROM github_deliveries WHERE id = ?', existing.id,
+          ).one()
+          if (count >= githubDeliveryIdsPerReceipt) return { deliveryIdLimitReached: true }
+          this.recordGitHubDelivery(deliveryId, existing.id)
+        }
         return { ...existing, duplicate: true }
       }
       if (event.coalesceKey) {
