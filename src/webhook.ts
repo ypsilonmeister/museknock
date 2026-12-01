@@ -64,5 +64,6 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
     c.header('Retry-After', '60')
     return c.text('Source rate limit reached', 429)
   }
+  if ('deliveryIdConflict' in receipt) return c.text('GitHub delivery ID is already in use', 409)
   return c.json(receipt, receipt.duplicate ? 200 : 202)
 }

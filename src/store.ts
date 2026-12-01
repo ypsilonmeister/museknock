@@ -6,12 +6,14 @@ export type HookEvent = Omit<Delivery, 'id'> & {
   parentId?: string
   messageId?: string
   coalesceKey?: string
+  githubDeliveryId?: string
 }
 type State = 'queued' | 'sending' | 'sent' | 'unknown' | 'suppressed' | 'expired'
 type Receipt =
   | { id: string; state: State; duplicate: boolean }
   | { invalidBreaker: true }
   | { limited: true }
+  | { deliveryIdConflict: true }
   | { noDestination: true }
 type ReceiptReason = SuppressionReason | 'side_chat_missing' | 'message_retracted' | 'destination_changed'
 type Status = Omit<Delivery, 'text'> & { state: State; createdAt: number; reason?: ReceiptReason }
@@ -105,6 +107,11 @@ export class DeliveryQueue {
       CREATE INDEX IF NOT EXISTS source_message ON events(source, messageId) WHERE messageId IS NOT NULL;
       CREATE INDEX IF NOT EXISTS history ON events(createdAt);
       CREATE INDEX IF NOT EXISTS pending ON events(state, createdAt);
+      CREATE TABLE IF NOT EXISTS github_deliveries (
+        deliveryId TEXT NOT NULL PRIMARY KEY,
+        id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS github_deliveries_receipt ON github_deliveries(id);
       CREATE TABLE IF NOT EXISTS event_groups (
         source TEXT NOT NULL, groupKey TEXT NOT NULL,
         id TEXT NOT NULL UNIQUE REFERENCES events(id) ON DELETE CASCADE,
@@ -220,7 +227,17 @@ export class DeliveryQueue {
           state: State
         }>('SELECT id, state FROM events WHERE source = ? AND key = ?', event.source, event.key)
         .toArray()[0]
-      if (existing) return { ...existing, duplicate: true }
+      const deliveryId = event.githubDeliveryId
+      if (deliveryId) {
+        const mapped = this.sql.exec<{ id: string }>(
+          'SELECT id FROM github_deliveries WHERE deliveryId = ?', deliveryId,
+        ).toArray()[0]
+        if (mapped && mapped.id !== existing?.id) return { deliveryIdConflict: true }
+      }
+      if (existing) {
+        if (deliveryId) this.recordGitHubDelivery(deliveryId, existing.id)
+        return { ...existing, duplicate: true }
+      }
       if (event.coalesceKey) {
         const grouped = this.sql.exec<{ id: string; state: State }>(
           'SELECT events.id, state FROM event_groups JOIN events USING (id) WHERE event_groups.source = ? AND groupKey = ?',
@@ -272,6 +289,7 @@ export class DeliveryQueue {
           id, event.source, event.messageId, now - historyLifetime,
         )
       }
+      if (deliveryId) this.recordGitHubDelivery(deliveryId, id)
       this.breaker?.screenQueued(id, event.source, event.parentId)
       this.suppressBlocked(event.source)
       const { state } = this.sql
@@ -279,6 +297,13 @@ export class DeliveryQueue {
         .one()
       return { id, state, duplicate: false }
     })
+  }
+
+  private recordGitHubDelivery(deliveryId: string, id: string) {
+    this.sql.exec(
+      'INSERT INTO github_deliveries (deliveryId, id) VALUES (?, ?) ON CONFLICT(deliveryId) DO NOTHING',
+      deliveryId, id,
+    )
   }
 
   recordLeases(vmIds: string[]) {
@@ -424,13 +449,15 @@ export class DeliveryQueue {
     })
   }
 
-  status(id: string): Status | null {
+  status(id: string, byGitHubDeliveryId = false): Status | null {
     this.prune(Date.now())
     const row = this.sql
       .exec<Omit<Status, 'reason'> & { reason: ReceiptReason | null }>(
         `SELECT id, source, type, state, createdAt, CASE
           WHEN state = 'queued' AND destination IS NOT ? THEN 'destination_changed'
-          ELSE reason END AS reason FROM events WHERE id = ?`,
+          ELSE reason END AS reason FROM events WHERE id = ${
+            byGitHubDeliveryId ? '(SELECT id FROM github_deliveries WHERE deliveryId = ?)' : '?'
+          }`,
         this.destination,
         id,
       )

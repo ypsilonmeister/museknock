@@ -80,13 +80,17 @@ export async function handleMcp(
     'get_delivery_status',
     {
       description:
-        'Look up a webhook delivery by its receipt ID. Sent means Muse acknowledged the chat post.',
-      inputSchema: { id: z.uuid() },
+        'Look up a webhook delivery by its receipt ID (id) or GitHub X-GitHub-Delivery ID (githubDeliveryId). Supply exactly one. Sent means Muse acknowledged the chat post.',
+      inputSchema: { id: z.uuid().optional(), githubDeliveryId: z.guid().optional() },
       annotations: readOnly,
     },
-    async ({ id }) => {
-      const delivery = await inbox.status(id.toLowerCase())
-      if (!delivery) return failure('No delivery found for this receipt ID.')
+    async ({ id, githubDeliveryId }) => {
+      const lookupId = id ?? githubDeliveryId
+      if (!lookupId || (id && githubDeliveryId)) return failure('Supply exactly one delivery ID.')
+      const delivery = await inbox.status(lookupId.toLowerCase(), githubDeliveryId !== undefined)
+      if (!delivery) {
+        return failure(id ? 'No delivery found for this receipt ID.' : 'No delivery found for this GitHub delivery ID.')
+      }
       return result(delivery)
     },
   )

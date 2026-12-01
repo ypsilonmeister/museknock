@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { z } from 'zod'
+import { connect } from './mcp-client.ts'
+import { openSettings } from './settings-client.ts'
 import { startConfiguredWorker, startWorker } from './worker.ts'
 
 const secret = 'github-webhook-test-secret'
 const repository = { full_name: 'example/project' }
 const issue = { number: 1, title: '桜', html_url: 'https://github.com/example/project/issues/1' }
 
-function post(origin: URL, event: string, body: string, signed = body) {
+function post(origin: URL, event: string, body: string, signed = body, deliveryId: string = randomUUID()) {
   return fetch(new URL('/v1/hooks/github', origin), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'X-GitHub-Event': event,
-      'X-GitHub-Delivery': randomUUID(),
+      'X-GitHub-Delivery': deliveryId,
       'X-Hub-Signature-256': 'sha256=' + createHmac('sha256', secret).update(signed).digest('hex'),
     },
     body,
@@ -26,7 +29,9 @@ test('GitHub authenticates the exact payload before acknowledging a ping or pars
   })
   t.after(() => worker.close())
   const ping = JSON.stringify({ zen: 'Keep it logically awesome.', hook_id: 123, hook: {} })
-  assert.equal((await post(worker.url, 'ping', ping)).status, 200)
+  const pingResponse = await post(worker.url, 'ping', ping)
+  assert.equal(pingResponse.status, 200)
+  assert.equal(await pingResponse.text(), '')
   assert.equal((await post(worker.url, 'ping', ping, ping + ' ')).status, 401)
   assert.equal((await post(worker.url, 'issues', '{')).status, 400)
   assert.equal(
@@ -100,7 +105,68 @@ test('GitHub queues supported repository events with bounded summaries and dedup
   for (let n = 2; n <= 6; n++)
     assert.equal((await post(worker.url, 'issues', nextIssue(n))).status, 200)
   assert.equal((await post(worker.url, 'issues', nextIssue(6))).status, 200)
-  assert.equal((await post(worker.url, 'issues', nextIssue(7))).status, 429)
+  const limited = await post(worker.url, 'issues', nextIssue(7))
+  assert.equal(limited.status, 429)
+  assert.equal(limited.headers.get('Retry-After'), '60')
+})
+
+test('GitHub receipts resolve by delivery ID for queued, duplicate and suppressed events', async (t) => {
+  const worker = await startConfiguredWorker(undefined, { GITHUB_WEBHOOK_SECRET: secret })
+  t.after(() => worker.close())
+  const url = new URL('/mcp', worker.url)
+  const reader = await connect(url, 'MCP_TOKEN-test')
+  const admin = await connect(url, 'MCP_ADMIN_TOKEN-test')
+  t.after(() => Promise.all([reader.close(), admin.close()]))
+  const status = (args: Record<string, string>) =>
+    reader.callTool({ name: 'get_delivery_status', arguments: args })
+  const delivery = z.object({ id: z.uuid(), source: z.literal('github'), state: z.string() })
+  const lookup = async (args: Record<string, string>) => {
+    const result = await status(args)
+    assert.equal(result.isError ?? false, false)
+    return delivery.passthrough().parse(result.structuredContent)
+  }
+
+  const body = JSON.stringify({ repository, action: 'opened', issue })
+  const githubDeliveryId = randomUUID()
+  const first = await post(worker.url, 'issues', body, body, githubDeliveryId)
+  assert.equal(first.status, 200)
+  const receipt = await first.json()
+  assert.equal(receipt.duplicate, false)
+  const byReceipt = await lookup({ id: receipt.id })
+  assert.deepEqual(
+    await lookup({ githubDeliveryId: githubDeliveryId.toUpperCase() }),
+    byReceipt,
+  )
+
+  const alias = randomUUID()
+  for (const deliveryId of [githubDeliveryId, alias]) {
+    const retry = await post(worker.url, 'issues', body, body, deliveryId)
+    assert.equal(retry.status, 200)
+    const retryReceipt = await retry.json()
+    assert.equal(retryReceipt.id, receipt.id)
+    assert.equal(retryReceipt.duplicate, true)
+    assert.equal((await lookup({ githubDeliveryId: deliveryId })).id, receipt.id)
+  }
+
+  const nextBody = JSON.stringify({ repository, action: 'closed', issue })
+  assert.equal((await post(worker.url, 'issues', nextBody, nextBody, githubDeliveryId)).status, 409)
+  assert.equal((await lookup({ githubDeliveryId })).id, receipt.id)
+  assert.equal((await status({})).isError, true)
+  assert.equal((await status({ id: receipt.id, githubDeliveryId })).isError, true)
+
+  const settings = await openSettings(worker.url, admin)
+  assert.equal((await settings.pause('github', true)).status, 303)
+  const suppressedId = randomUUID()
+  assert.equal((await post(worker.url, 'issues', nextBody, nextBody + ' ', suppressedId)).status, 401)
+  assert.equal((await status({ githubDeliveryId: suppressedId })).isError, true)
+  const suppressed = await post(worker.url, 'issues', nextBody, nextBody, suppressedId)
+  assert.equal(suppressed.status, 200)
+  const suppressedReceipt = await suppressed.json()
+  assert.equal(suppressedReceipt.state, 'suppressed')
+  assert.equal(suppressedReceipt.duplicate, false)
+  const suppressedStatus = await lookup({ githubDeliveryId: suppressedId })
+  assert.equal(suppressedStatus.id, suppressedReceipt.id)
+  assert.equal(suppressedStatus.state, 'suppressed')
 })
 
 test('GitHub requires a configured webhook secret', async (t) => {
