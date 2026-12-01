@@ -117,7 +117,7 @@ curl --fail-with-body "https://api.telegram.org/bot${BOT_TOKEN}/getWebhookInfo"
 
 1. ランダムなシークレットを生成し、Worker の `GITHUB_WEBHOOK_SECRET` に保存します。対象リポジトリで **Settings → Webhooks → Add webhook** を開き、Payload URL に `https://YOUR-WORKER/v1/hooks/github`、Content type に `application/json`、Secret に同じ値を設定します。SSL 検証は有効にします。
 2. **Let me select individual events** で `push`、`issues`、`pull_request`、`release`、`workflow_run` から必要なイベントを選び、有効化します。Worker は GitHub の SHA-256 署名を検証します。登録時の `ping` は接続確認のみで、選択したイベントが発生するとチャットに概要が届きます。[GitHub の Webhook 作成手順](https://docs.github.com/ja/webhooks/using-webhooks/creating-webhooks)
-3. 届かない場合は **Recent Deliveries** を開きます。GitHub は失敗した配信を自動再送しません。Worker の上限はリクエスト本文が 512 KiB、送信元ごとの新規イベントが毎分 10 件です。`429` の場合は 1 分待ち、**Redeliver** を押します。7 日以内に同じ本文を再送しても、通知は重複しません。[失敗した配信の処理](https://docs.github.com/ja/webhooks/testing-and-troubleshooting-webhooks/handling-failed-webhook-deliveries)
+3. 届かない場合は **Recent Deliveries** を開きます。原因を直したら、過去 3 日以内の配送を **Redeliver** で再配送できます。受信エラーや Muse への配信失敗は [通知が届かないときの復旧手順](RECOVERY.ja.md) を参照してください。
 
 ### X の公開投稿
 

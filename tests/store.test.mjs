@@ -162,6 +162,13 @@ test('lost acknowledgments never redeliver, stale queued events expire, and hist
   await call('age', 3_600_000)
   assert.equal(await call('claim'), null)
   assert.equal((await call('status', third.id)).state, 'expired')
+  assert.deepEqual(await call('enqueue', event('first')), {
+    id: first.id, state: 'unknown', duplicate: true,
+  })
+  assert.deepEqual(await call('enqueue', event('third')), {
+    id: third.id, state: 'expired', duplicate: true,
+  })
+  assert.equal(await call('claim'), null)
   await call('age', 7 * 86_400_000)
   assert.equal(await call('status', first.id), null)
   const fresh = await call('enqueue', event('first'))

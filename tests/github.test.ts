@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { connect } from './mcp-client.ts'
+import { openSettings } from './settings-client.ts'
 import { startConfiguredWorker, startWorker } from './worker.ts'
 
 const secret = 'github-webhook-test-secret'
@@ -107,4 +109,34 @@ test('GitHub requires a configured webhook secret', async (t) => {
   const worker = await startConfiguredWorker()
   t.after(() => worker.close())
   assert.equal((await post(worker.url, 'ping', '{}')).status, 503)
+})
+
+test('GitHub redelivery recovers missing ingress but does not reopen a suppressed event', async (t) => {
+  const worker = await startWorker(undefined, { GITHUB_WEBHOOK_SECRET: secret })
+  t.after(() => worker.close())
+  const body = JSON.stringify({ repository, action: 'opened', issue })
+
+  const rejected = await post(worker.url, 'issues', body)
+  assert.equal(rejected.status, 503)
+  assert.equal(await rejected.text(), 'Register a destination side chat first')
+  assert.deepEqual(await worker.storedEvents(), [])
+
+  await worker.setFixtureChat('local-vm')
+  const accepted = await post(worker.url, 'issues', body)
+  assert.equal(accepted.status, 200)
+  assert.equal(await accepted.text(), '')
+  assert.deepEqual((await worker.storedEvents()).map(({ state }) => state), ['queued'])
+
+  const admin = await connect(new URL('/mcp', worker.url), 'MCP_ADMIN_TOKEN-test')
+  t.after(() => admin.close())
+  const settings = await openSettings(worker.url, admin)
+  assert.equal((await settings.pause('github', true)).status, 303)
+  const suppressed = await worker.storedEvents()
+  assert.deepEqual(suppressed.map(({ state, text }) => ({ state, text })), [
+    { state: 'suppressed', text: '' },
+  ])
+
+  assert.equal((await settings.pause('github', false)).status, 303)
+  assert.equal((await post(worker.url, 'issues', body)).status, 200)
+  assert.deepEqual(await worker.storedEvents(), suppressed)
 })
