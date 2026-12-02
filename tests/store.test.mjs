@@ -636,3 +636,25 @@ test('grouped provider callbacks share one delivery attempt through restart and 
   assert.equal(next.duplicate, false)
   assert.notEqual(next.id, receipt.id)
 })
+
+test('GitHub redelivery links a pre-existing receipt and the mapping follows receipt retention', async () => {
+  const call = await registeredInbox('github-delivery-retention')
+  const githubEvent = event('original-body', 'github')
+  const receipt = await call('enqueue', githubEvent)
+  const githubDeliveryId = crypto.randomUUID()
+  assert.equal(await call('status', githubDeliveryId, true), null)
+
+  await call('reopen')
+  const retry = await call('enqueue', { ...githubEvent, githubDeliveryId })
+  assert.deepEqual(retry, { ...receipt, duplicate: true })
+  await call('setPaused', 'github', true)
+  const status = await call('status', githubDeliveryId, true)
+  assert.equal(status.id, receipt.id)
+  assert.equal(status.state, 'suppressed')
+
+  await call('age', 8 * 24 * 60 * 60 * 1000)
+  assert.equal(await call('status', githubDeliveryId, true), null)
+  const newReceipt = await call('enqueue', { ...event('new-body', 'github'), githubDeliveryId })
+  assert.notEqual(newReceipt.id, receipt.id)
+  assert.equal((await call('status', githubDeliveryId, true)).id, newReceipt.id)
+})

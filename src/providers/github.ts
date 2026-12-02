@@ -66,7 +66,11 @@ export async function github(
   if (!schema) return { response }
   const summary = schema.safeParse(payload)
   if (!summary.success) throw new HTTPException(400, { message: 'Invalid GitHub event payload' })
+  const githubDeliveryId = request.headers.get('X-GitHub-Delivery')?.toLowerCase()
+  if (githubDeliveryId !== undefined && !z.guid().safeParse(githubDeliveryId).success) {
+    throw new HTTPException(400, { message: 'Invalid GitHub delivery ID' })
+  }
   // GitHub signs only the body. Changing a delivery ID on a replay must not create another event.
   const key = Buffer.from(await crypto.subtle.digest('SHA-256', body)).toString('hex')
-  return { events: [{ key, type, text: JSON.stringify(summary.data) }], response }
+  return { events: [{ key, type, text: JSON.stringify(summary.data), githubDeliveryId }], response }
 }
