@@ -19,14 +19,17 @@ export function deploymentTag(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const tag = deploymentTag(process.cwd(), process.env.WORKERS_CI_COMMIT_SHA)
+  if (!tag) {
+    console.error('Could not determine the Worker version tag. Deploy from a working Git checkout, or if Git metadata is unavailable, set WORKERS_CI_COMMIT_SHA to the full 40-character commit SHA.')
+    process.exit(1)
+  }
+
   const require = createRequire(import.meta.url)
   const wrangler = join(dirname(require.resolve('wrangler/package.json')), 'bin/wrangler.js')
-  const tag = deploymentTag(process.cwd(), process.env.WORKERS_CI_COMMIT_SHA)
-  if (!tag) console.warn('Could not determine the Worker version tag.')
 
   const result = spawnSync(process.execPath, [
-    wrangler, 'deploy', '--minify',
-    ...(tag ? ['--tag', tag] : []),
+    wrangler, 'deploy', '--minify', '--tag', tag,
     ...process.argv.slice(2),
   ], { stdio: 'inherit' })
   if (result.error) console.error(result.error.message)

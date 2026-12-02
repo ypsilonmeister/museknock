@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { deploymentTag } from '../scripts/deploy.ts'
 
 test('tags clean deploys with HEAD and marks modified or untracked source', (t) => {
@@ -33,4 +34,20 @@ test('uses a full Workers Builds commit SHA when Git metadata is unavailable', (
   assert.equal(deploymentTag(cwd, commit), commit)
   assert.equal(deploymentTag(cwd, 'abc123'), undefined)
   assert.equal(deploymentTag(cwd), undefined)
+})
+
+test('npm run deploy fails before bundling if the commit is unknown', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'museknock-deploy-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const outdir = join(cwd, 'bundle')
+  const result = spawnSync('npm', ['run', 'deploy', '--', '--dry-run', '--outdir', outdir], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)),
+    encoding: 'utf8',
+    env: { ...process.env, GIT_DIR: join(cwd, 'missing-git'), WORKERS_CI_COMMIT_SHA: '' },
+  })
+
+  assert.ifError(result.error)
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  assert.match(result.stderr, /WORKERS_CI_COMMIT_SHA/)
+  assert.equal(existsSync(outdir), false)
 })
