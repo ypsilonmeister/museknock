@@ -53,7 +53,22 @@ export function registerProvider(
       }
       if (new TextEncoder().encode(text).length > maxEventBytes) return c.text('Event too large', 413)
     }
-    const result = await inbox(c.env).enqueueBatch(source, events)
+    const queue = inbox(c.env)
+    const [event] = events
+    if (source === 'github' && event.githubDeliveryId) {
+      const receipt = await queue.enqueue({ ...event, source })
+      if ('invalidBreaker' in receipt) return c.text('Correct CIRCUIT_BREAKER and retry', 503)
+      if ('credentialStorageUnavailable' in receipt)
+        return c.text('Credential storage is unavailable', 503)
+      if ('missingDevice' in receipt) return c.text('Configure the Muse device first', 503)
+      if ('noDestination' in receipt) return c.text('Register a destination side chat first', 503)
+      if ('limited' in receipt)
+        return c.text('Source rate limit reached', 429, { 'Retry-After': '60' })
+      if ('deliveryIdConflict' in receipt) return c.text('GitHub delivery ID is already in use', 409)
+      if ('deliveryIdLimitReached' in receipt) return c.text('Too many GitHub delivery IDs for this receipt', 422)
+      return c.json(receipt)
+    }
+    const result = await queue.enqueueBatch(source, events)
     if (result === 'invalidBreaker') return c.text('Correct CIRCUIT_BREAKER and retry', 503)
     if (result === 'credentialStorageUnavailable')
       return c.text('Credential storage is unavailable', 503)
@@ -61,6 +76,8 @@ export function registerProvider(
     if (result === 'noDestination') return c.text('Register a destination side chat first', 503)
     if (result === 'limited')
       return c.text('Source rate limit reached', 429, { 'Retry-After': '60' })
+    if (result === 'deliveryIdConflict') return c.text('GitHub delivery ID is already in use', 409)
+    if (result === 'deliveryIdLimitReached') return c.text('Too many GitHub delivery IDs for this receipt', 422)
     return response
   })
 }

@@ -396,6 +396,8 @@ export class Inbox extends DurableObject<MuseBindings> {
       if ('missingDevice' in receipt) return 'missingDevice'
       if ('noDestination' in receipt) return 'noDestination'
       if ('limited' in receipt) return 'limited'
+      if ('deliveryIdConflict' in receipt) return 'deliveryIdConflict'
+      if ('deliveryIdLimitReached' in receipt) return 'deliveryIdLimitReached'
     }
     return 'accepted'
   }
@@ -624,8 +626,8 @@ export class Inbox extends DurableObject<MuseBindings> {
     return queue.setActiveSideChat(chat) ??
       { error: 'Destination changed during verification. Retry the selection.' }
   }
-  status(id: string) {
-    return this.queue.status(id)
+  status(id: string, byGitHubDeliveryId = false) {
+    return this.queue.status(id, byGitHubDeliveryId)
   }
   sources() {
     return this.queue.sources()
