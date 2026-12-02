@@ -171,3 +171,9 @@ Webhook、定期取得、MCP のテスト送信を合わせた送信試行回数
 管理用コネクタに設定リンクを発行してもらい、ブラウザで別の登録名とセッション ID を入力して通知先に選びます。投稿先が未設定なら最初の登録が自動で選ばれます。切り替えは次に受け付ける通知から有効です。配信待ちや再送の通知には、受付時の投稿先を使います。
 
 `MCP_TOKEN` を使う閲覧用コネクタでは、登録済みチャットや配信状態を確認できます。管理用コネクタは一時的な設定リンクを発行し、設定変更はブラウザ画面で行います。CLI でのセットアップ、Webhook の形式、配信の調査については[運用ガイド](docs/operations.ja.md)を参照してください。
+
+## デプロイ元コミットの確認
+
+Git のチェックアウトから `npm run deploy` または `npm run deploy:local` を実行すると、Wrangler がその Worker バージョンに完全なコミット SHA をタグとして記録します。Cloudflare Workers Builds で Git メタデータがない場合は、デプロイコマンドを `npm run deploy` に設定すると `WORKERS_CI_COMMIT_SHA` が使われます。
+
+`npx wrangler deployments status` でトラフィックを処理するバージョン ID を確認し、`npx wrangler versions view <VERSION_ID>` の `Tag` を GitHub のコミット SHA と照合します。複数のバージョンが稼働している場合はそれぞれ確認してください。タグ末尾の `-dirty` は未コミットの変更が含まれる可能性を示します。過去のデプロイや Wrangler を直接実行したバージョンには、この手順で記録したタグがない場合があります。

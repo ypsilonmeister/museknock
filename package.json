@@ -9,10 +9,10 @@
   "scripts": {
     "setup": "tsx scripts/setup.ts",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy --minify",
+    "deploy": "tsx scripts/deploy.ts",
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "test": "tsx --test tests/*.test.*",
-    "deploy:local": "wrangler deploy --minify --secrets-file .dev.vars",
+    "deploy:local": "tsx scripts/deploy.ts --secrets-file .dev.vars",
     "pair": "tsx scripts/pair.ts"
   },
   "dependencies": {
