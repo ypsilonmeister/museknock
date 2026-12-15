@@ -40,6 +40,36 @@ const summaries = new Map<string, z.ZodType>(
 )
 const ping = z.object({ zen: z.string() })
 
+// Actions that change nothing a reader acts on (branch pushes, title/body
+// edits, label/assignee churn) only spend notification tokens, so they are
+// acknowledged without queueing. State transitions stay: opened, reopened,
+// ready_for_review, converted_to_draft and closed for pull requests, and
+// published for releases.
+const ignoredActions = new Map<string, ReadonlySet<string>>([
+  [
+    'pull_request',
+    new Set([
+      'synchronize',
+      'edited',
+      'labeled',
+      'unlabeled',
+      'assigned',
+      'unassigned',
+      'review_requested',
+      'review_request_removed',
+      'auto_merge_enabled',
+      'auto_merge_disabled',
+      'locked',
+      'unlocked',
+      'milestoned',
+      'demilestoned',
+      'enqueued',
+      'dequeued',
+    ]),
+  ],
+  ['release', new Set(['edited', 'deleted', 'unpublished'])],
+])
+
 export async function github(
   request: Request,
   env: WorkerEnv['Bindings'],
@@ -66,6 +96,8 @@ export async function github(
   if (!schema) return { response }
   const summary = schema.safeParse(payload)
   if (!summary.success) throw new HTTPException(400, { message: 'Invalid GitHub event payload' })
+  const eventAction = (summary.data as { action?: string }).action
+  if (eventAction && ignoredActions.get(type)?.has(eventAction)) return { response }
   const githubDeliveryId = request.headers.get('X-GitHub-Delivery')?.toLowerCase()
   if (githubDeliveryId !== undefined && !z.guid().safeParse(githubDeliveryId).success) {
     throw new HTTPException(400, { message: 'Invalid GitHub delivery ID' })

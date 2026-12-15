@@ -244,3 +244,31 @@ test('GitHub redelivery recovers missing ingress but does not reopen a suppresse
   })
   assert.deepEqual(await worker.storedEvents(), suppressed)
 })
+
+test('GitHub acknowledges noisy pull request and release actions without queueing them', async (t) => {
+  const worker = await startConfiguredWorker(undefined, { GITHUB_WEBHOOK_SECRET: secret })
+  t.after(() => worker.close())
+  for (const action of ['synchronize', 'edited', 'labeled']) {
+    const payload = JSON.stringify({ repository, action, pull_request: issue })
+    assert.equal((await post(worker.url, 'pull_request', payload)).status, 200, action)
+  }
+  const release = {
+    tag_name: 'v1',
+    name: null,
+    html_url: 'https://github.com/example/project/releases/tag/v1',
+  }
+  const editedRelease = JSON.stringify({ repository, action: 'edited', release })
+  assert.equal((await post(worker.url, 'release', editedRelease)).status, 200)
+  assert.deepEqual(await worker.storedEvents(), [])
+  for (const action of ['opened', 'ready_for_review', 'closed']) {
+    const payload = JSON.stringify({
+      repository,
+      action,
+      pull_request: { ...issue, number: action.length, merged: action === 'closed' },
+    })
+    assert.equal((await post(worker.url, 'pull_request', payload)).status, 200, action)
+  }
+  const stored = await worker.storedEvents()
+  assert.equal(stored.length, 3)
+  assert.ok(stored.every((event) => event.type === 'pull_request'))
+})
