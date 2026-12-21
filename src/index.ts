@@ -20,6 +20,7 @@ import { x } from './providers/x.ts'
 import { customWebhook, inbox, type WorkerEnv } from './webhook.ts'
 
 export { Inbox } from './inbox.ts'
+export { Inbox as InboxV2 } from './inbox.ts'
 
 const app = new Hono<WorkerEnv>()
 

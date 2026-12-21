@@ -6,7 +6,10 @@
   "compatibility_date": "2026-11-19",
   "triggers": { "crons": ["*/5 * * * *"] },
   "durable_objects": {
-    "bindings": [{ "name": "INBOX", "class_name": "Inbox" }]
+    "bindings": [{ "name": "INBOX", "class_name": "InboxV2" }]
   },
-  "exports": { "Inbox": { "type": "durable-object", "storage": "sqlite" } }
+  "exports": {
+    "Inbox": { "type": "durable-object", "storage": "sqlite" },
+    "InboxV2": { "type": "durable-object", "storage": "sqlite" }
+  }
 }
