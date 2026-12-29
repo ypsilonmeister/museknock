@@ -7,6 +7,10 @@ export type HookEvent = Omit<Delivery, 'id'> & {
   messageId?: string
   coalesceKey?: string
   githubDeliveryId?: string
+  // Name of a registered side chat to deliver to directly, bypassing the
+  // active-chat relay. Falls back to the active chat when the named chat
+  // is not registered, so senders can opt in before registration exists.
+  targetChat?: string
 }
 type State = 'queued' | 'sending' | 'sent' | 'unknown' | 'suppressed' | 'expired'
 type Receipt =
@@ -254,7 +258,9 @@ export class DeliveryQueue {
         if (grouped) return { ...grouped, duplicate: true }
       }
 
-      const target = this.getActiveSideChat()
+      const target =
+        (event.targetChat ? this.getSideChat(event.targetChat) : undefined) ??
+        this.getActiveSideChat()
       if (!target) return { noDestination: true }
 
       const { count } = this.sql

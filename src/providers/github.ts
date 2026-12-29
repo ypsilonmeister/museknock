@@ -40,6 +40,32 @@ const summaries = new Map<string, z.ZodType>(
 )
 const ping = z.object({ zen: z.string() })
 
+// Registration names of dedicated chats that take a repo's GitHub events
+// directly instead of via the job-notification relay chat. Names must match
+// the name the destination chat registers under in MuseKnock settings.
+// Mirrors ~/workspace/quota-fleet/ops/notification-routing.md.
+const directDeliveryChats = new Map<string, string>([
+  ['ypsilonmeister/history-sim', 'history-sim'],
+  ['ypsilonmeister/clipboard-translator', 'clipboard-translator'],
+  ['ypsilonmeister/quota-fleet', 'quota-fleet'],
+  ['ypsilonmeister/qf-publish-pilot', 'quota-fleet'],
+  ['ypsilonmeister/spartanTypeWeb', 'spartanTypeWeb'],
+  ['ypsilonmeister/jinken-card-battle', 'jinken-card-battle'],
+  ['ypsilonmeister/card-battle-engine', 'card-battle-engine'],
+  ['ypsilonmeister/rag-share', 'home-mcp'],
+  ['ypsilonmeister/home-mcp', 'home-mcp'],
+  ['ypsilonmeister/number-law-map', 'number-law-map'],
+  ['ypsilonmeister/art-architecture-map', 'art-architecture-map'],
+  ['ypsilonmeister/music-map', 'music-map'],
+  ['ypsilonmeister/philosophy-map', 'philosophy-map'],
+  ['ypsilonmeister/linguistics-map', 'linguistics-map'],
+  ['ypsilonmeister/design-map', 'design-map'],
+  ['ypsilonmeister/ai-map', 'ai-map'],
+  ['ypsilonmeister/map-engine', 'map-engine'],
+  ['ypsilonmeister/yubi-labo', 'yubi-labo'],
+  ['ypsilonmeister/BodyEcho', 'BodyEcho'],
+])
+
 // Actions that change nothing a reader acts on (branch pushes, title/body
 // edits, label/assignee churn) and intermediate PR states (opened, reopened,
 // ready_for_review, converted_to_draft) only spend notification tokens, so
@@ -112,5 +138,12 @@ export async function github(
   }
   // GitHub signs only the body. Changing a delivery ID on a replay must not create another event.
   const key = Buffer.from(await crypto.subtle.digest('SHA-256', body)).toString('hex')
-  return { events: [{ key, type, text: JSON.stringify(summary.data), githubDeliveryId }], response }
+  // Direct delivery (step 3 of the notification token cut, 2026-12-29):
+  // events for a repo with a dedicated chat carry that chat's registration
+  // name. The store falls back to the active relay chat until the named
+  // chat is registered, so this map can be filled in ahead of registration.
+  const repoName = (summary.data as { repository?: { full_name?: string } })
+    .repository?.full_name
+  const targetChat = repoName ? directDeliveryChats.get(repoName) : undefined
+  return { events: [{ key, type, text: JSON.stringify(summary.data), githubDeliveryId, targetChat }], response }
 }
