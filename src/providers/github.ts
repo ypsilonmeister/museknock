@@ -41,14 +41,22 @@ const summaries = new Map<string, z.ZodType>(
 const ping = z.object({ zen: z.string() })
 
 // Actions that change nothing a reader acts on (branch pushes, title/body
-// edits, label/assignee churn) only spend notification tokens, so they are
-// acknowledged without queueing. State transitions stay: opened, reopened,
-// ready_for_review, converted_to_draft and closed for pull requests, and
-// published for releases.
+// edits, label/assignee churn) and intermediate PR states (opened, reopened,
+// ready_for_review, converted_to_draft) only spend notification tokens, so
+// they are acknowledged without queueing. Terminal transitions stay: closed
+// for pull requests, and published for releases.
 const ignoredActions = new Map<string, ReadonlySet<string>>([
   [
     'pull_request',
     new Set([
+      // Intermediate states (2026-12-28, owner decision to cut the
+      // job-notification chat's token spend): only the terminal merged
+      // close (and failures/releases) are worth waking an LLM for. The
+      // chain publish step already signals PR Ready separately.
+      'opened',
+      'reopened',
+      'ready_for_review',
+      'converted_to_draft',
       'synchronize',
       'edited',
       'labeled',

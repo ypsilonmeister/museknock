@@ -69,7 +69,9 @@ test('GitHub queues supported repository events with bounded summaries and dedup
       },
     ],
     ['issues', { repository, action: 'opened', issue: { ...issue, body: details } }],
-    ['pull_request', { repository, action: 'opened', pull_request: { ...issue, body: details } }],
+    // 'closed' (not 'opened'): intermediate PR states are filtered upstream
+    // since 2026-12-28 and would not count toward the intake limit.
+    ['pull_request', { repository, action: 'closed', pull_request: { ...issue, body: details, merged: false } }],
     [
       'release',
       {
@@ -260,15 +262,24 @@ test('GitHub acknowledges noisy pull request and release actions without queuein
   const editedRelease = JSON.stringify({ repository, action: 'edited', release })
   assert.equal((await post(worker.url, 'release', editedRelease)).status, 200)
   assert.deepEqual(await worker.storedEvents(), [])
-  for (const action of ['opened', 'ready_for_review', 'closed']) {
+  // Intermediate PR states are acknowledged but not queued (2026-12-28:
+  // only terminal transitions are worth waking the notification chat for).
+  for (const action of ['opened', 'ready_for_review']) {
     const payload = JSON.stringify({
       repository,
       action,
-      pull_request: { ...issue, number: action.length, merged: action === 'closed' },
+      pull_request: { ...issue, number: action.length, merged: false },
     })
     assert.equal((await post(worker.url, 'pull_request', payload)).status, 200, action)
   }
+  assert.deepEqual(await worker.storedEvents(), [])
+  const payload = JSON.stringify({
+    repository,
+    action: 'closed',
+    pull_request: { ...issue, number: 6, merged: true },
+  })
+  assert.equal((await post(worker.url, 'pull_request', payload)).status, 200, 'closed')
   const stored = await worker.storedEvents()
-  assert.equal(stored.length, 3)
+  assert.equal(stored.length, 1)
   assert.ok(stored.every((event) => event.type === 'pull_request'))
 })
