@@ -54,7 +54,11 @@ export const customWebhook: Handler<WorkerEnv> = async (c) => {
   if (!text.trim()) return c.text('Empty event', 400)
   if (new TextEncoder().encode(text).length > 32 * 1024) return c.text('Event too large', 413)
   const parentId = c.req.header('X-MuseKnock-Parent')?.toLowerCase()
-  const receipt = await inbox(c.env).enqueue({ source: 'custom', key, type, text, parentId })
+  const targetChat = c.req.header('X-Target-Chat') ?? undefined
+  if (targetChat !== undefined && !/^[!-~]{1,64}$/.test(targetChat)) {
+    return c.text('Invalid X-Target-Chat', 400)
+  }
+  const receipt = await inbox(c.env).enqueue({ source: 'custom', key, type, text, parentId, targetChat })
   if ('invalidBreaker' in receipt) return c.text('Correct CIRCUIT_BREAKER and retry', 503)
   if ('credentialStorageUnavailable' in receipt)
     return c.text('Credential storage is unavailable', 503)

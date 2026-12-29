@@ -106,6 +106,22 @@ test('one receipt per source and key, one authorization even with concurrent cla
   assert.equal((await call('claim')).id, other.id)
 })
 
+test('targetChat delivers directly to a registered chat and falls back to the active chat', async () => {
+  const call = await registeredInbox('targeting')
+  await call('registerSideChat', 'history-sim', 'side-room', 'vm-a')
+  const direct = await call('enqueue', { ...event('direct'), targetChat: 'history-sim' })
+  assert.equal(direct.state, 'queued')
+  const claimDirect = await call('claim')
+  assert.equal(claimDirect.id, direct.id)
+  assert.equal(claimDirect.sessionId, 'side-room')
+  assert.equal(await call('finish', direct.id, claimDirect.attempt, 'sent'), true)
+  const fallback = await call('enqueue', { ...event('fallback'), targetChat: 'not-registered' })
+  assert.equal(fallback.state, 'queued')
+  const claimFallback = await call('claim')
+  assert.equal(claimFallback.id, fallback.id)
+  assert.equal(claimFallback.sessionId, 'main-room')
+})
+
 test('pause and allowlist apply to the backlog and to new events', async () => {
   const call = await registeredInbox('rules')
   const beforePause = await call('enqueue', event('p'))
